@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>vMix Pro Deck</title>
+
+<style>
+body {
+  margin:0;
+  background:#0f172a;
+  color:white;
+  font-family:sans-serif;
+}
+
+/* HEADER */
+.header {
+  display:flex;
+  justify-content:space-between;
+  padding:10px;
+  background:#020617;
+}
+
+.header button {
+  margin-left:5px;
+  border:none;
+  padding:6px 10px;
+  border-radius:8px;
+}
+
+/* GRID */
+.grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(110px,1fr));
+  gap:10px;
+  padding:10px;
+}
+
+/* BUTTON */
+.btn {
+  aspect-ratio:1/1;
+  border-radius:14px;
+  border:none;
+  font-weight:bold;
+  font-size:clamp(12px,2.5vw,18px);
+
+  background:#000;
+  color:#fff;
+  transition:0.15s;
+  box-shadow:0 4px 10px rgba(0,0,0,0.5);
+}
+
+.btn:active {
+  transform:scale(0.92);
+}
+
+/* FLASH */
+.flash {
+  background:#ef4444 !important;
+}
+
+/* DRAG */
+.dragging {
+  opacity:0.5;
+}
+
+/* EDIT BUTTON ACTIVE */
+.edit-on {
+  background:#ef4444 !important;
+  color:#fff;
+}
+
+/* LOGIN */
+.login {
+  text-align:center;
+  padding:20px;
+}
+
+input {
+  padding:12px;
+  width:80%;
+  border-radius:10px;
+  border:none;
+  margin-bottom:10px;
+}
+
+/* EDIT PANEL */
+.editPanel {
+  position:fixed;
+  bottom:0;
+  left:0;
+  right:0;
+  background:#020617;
+  padding:15px;
+  display:none;
+}
+
+/* TOAST */
+.toast {
+  position:fixed;
+  bottom:20px;
+  left:50%;
+  transform:translateX(-50%);
+  background:#111;
+  padding:10px 20px;
+  border-radius:10px;
+  opacity:0;
+  transition:0.3s;
+}
+
+.toast.show {
+  opacity:1;
+}
+</style>
+</head>
+
+<body>
+
+<!-- LOGIN -->
+<div id="login" class="login">
+  <h2>Kết nối vMix</h2>
+  <input id="ip" placeholder="192.168.1.100:8088">
+  <br>
+  <button onclick="login()">Kết nối</button>
+</div>
+
+<!-- CONTROL -->
+<div id="control" style="display:none">
+
+  <div class="header">
+    <span id="ipText"></span>
+
+    <div>
+      <select id="presetSelect" onchange="loadPreset()"></select>
+      <button onclick="savePreset()">💾</button>
+      <button onclick="newPreset()">➕</button>
+      <button id="editBtn" onclick="toggleEdit()">⚙️</button>
+      <button onclick="addBtn()">＋</button>
+      <button onclick="logout()">🚪</button>
+    </div>
+  </div>
+
+  <div class="grid" id="grid"></div>
+</div>
+
+<!-- EDIT -->
+<div class="editPanel" id="editPanel">
+  <input id="btnName" placeholder="Tên nút">
+  <input id="btnScript" placeholder="Script">
+  <button onclick="saveEdit()">Lưu</button>
+  <button onclick="deleteBtn()">Xoá</button>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+
+let vmixIP = "";
+let presets = JSON.parse(localStorage.getItem("presets")) || {};
+let currentPreset = "";
+let buttons = [];
+
+let editMode = false;
+let editIndex = null;
+
+// LOGIN
+function login(){
+  vmixIP = document.getElementById("ip").value;
+  if(!vmixIP.includes(":")) vmixIP+=":8088";
+
+  localStorage.setItem("vmixIP", vmixIP);
+
+  document.getElementById("login").style.display="none";
+  document.getElementById("control").style.display="block";
+  document.getElementById("ipText").innerText=vmixIP;
+
+  loadPresetList();
+}
+
+function logout(){
+  localStorage.removeItem("vmixIP");
+  location.reload();
+}
+
+// TOAST
+function showToast(text){
+  let t=document.getElementById("toast");
+  t.innerText=text;
+  t.classList.add("show");
+
+  setTimeout(()=>{
+    t.classList.remove("show");
+  },1200);
+}
+
+// RUN
+function run(script){
+  fetch(`http://${vmixIP}/api/?Function=ScriptStart&Value=${encodeURIComponent(script)}`);
+  showToast("Đã chạy: " + script);
+}
+
+// RENDER
+function render(){
+  let grid=document.getElementById("grid");
+  grid.innerHTML="";
+
+  buttons.forEach((b,i)=>{
+    let btn=document.createElement("button");
+    btn.className="btn";
+    btn.innerText=b.name;
+
+    btn.draggable = editMode;
+
+    btn.onclick=()=>{
+      if(editMode){
+        openEdit(i);
+      } else {
+        btn.classList.add("flash");
+        setTimeout(()=>btn.classList.remove("flash"),150);
+        run(b.script);
+      }
+    };
+
+    // DRAG
+    btn.ondragstart=(e)=>{
+      e.dataTransfer.setData("index", i);
+      btn.classList.add("dragging");
+    };
+
+    btn.ondragend=()=>{
+      btn.classList.remove("dragging");
+    };
+
+    btn.ondragover=(e)=>{
+      e.preventDefault();
+    };
+
+    btn.ondrop=(e)=>{
+      let from = e.dataTransfer.getData("index");
+      let to = i;
+
+      let moved = buttons.splice(from,1)[0];
+      buttons.splice(to,0,moved);
+
+      savePreset();
+      render();
+    };
+
+    grid.appendChild(btn);
+  });
+}
+
+// EDIT MODE TOGGLE
+function toggleEdit(){
+  editMode = !editMode;
+
+  let btn = document.getElementById("editBtn");
+
+  if(editMode){
+    btn.classList.add("edit-on");
+    showToast("🛠 Đã bật chế độ chỉnh sửa");
+  }else{
+    btn.classList.remove("edit-on");
+    showToast("▶️ Đã về chế độ chạy");
+  }
+
+  render();
+}
+
+// EDIT
+function openEdit(i){
+  editIndex=i;
+  btnName.value=buttons[i].name;
+  btnScript.value=buttons[i].script;
+  document.getElementById("editPanel").style.display="block";
+}
+
+function saveEdit(){
+  buttons[editIndex]={
+    name:btnName.value,
+    script:btnScript.value
+  };
+  savePreset();
+  render();
+  closeEdit();
+}
+
+function deleteBtn(){
+  buttons.splice(editIndex,1);
+  savePreset();
+  render();
+  closeEdit();
+}
+
+function addBtn(){
+  buttons.push({name:"NEW",script:"script"});
+  render();
+}
+
+function closeEdit(){
+  document.getElementById("editPanel").style.display="none";
+}
+
+// PRESET
+function savePreset(){
+  if(!currentPreset){
+    currentPreset=prompt("Tên preset?");
+  }
+  presets[currentPreset]=buttons;
+  localStorage.setItem("presets", JSON.stringify(presets));
+  loadPresetList();
+}
+
+function newPreset(){
+  let name=prompt("Tên preset mới?");
+  if(!name) return;
+  presets[name]=[];
+  currentPreset=name;
+  buttons=[];
+  savePreset();
+}
+
+function loadPreset(){
+  currentPreset=presetSelect.value;
+  buttons=presets[currentPreset]||[];
+  render();
+}
+
+function loadPresetList(){
+  let select=document.getElementById("presetSelect");
+  select.innerHTML="";
+  Object.keys(presets).forEach(name=>{
+    let opt=document.createElement("option");
+    opt.value=name;
+    opt.innerText=name;
+    select.appendChild(opt);
+  });
+
+  if(Object.keys(presets).length){
+    currentPreset=Object.keys(presets)[0];
+    buttons=presets[currentPreset];
+    render();
+  }
+}
+
+// INIT
+window.onload=()=>{
+  let saved=localStorage.getItem("vmixIP");
+  if(saved){
+    vmixIP=saved;
+    document.getElementById("login").style.display="none";
+    document.getElementById("control").style.display="block";
+    document.getElementById("ipText").innerText=vmixIP;
+    loadPresetList();
+  }
+};
+
+</script>
+
+</body>
+</html>
